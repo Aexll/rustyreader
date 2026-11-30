@@ -28,6 +28,20 @@ cargo run --release -- livre.pdf
 | F / F11 | Plein écran |
 | H | Aide |
 
+## Téléchargement
+
+Les versions prêtes à l'emploi (Windows et macOS) sont dans les
+[Releases GitHub](https://github.com/Aexll/rustyreader/releases).
+
+Publier une nouvelle version : mettre à jour `version` dans `Cargo.toml`, puis
+
+```sh
+git tag v0.2.0
+git push github v0.2.0
+```
+
+GitHub Actions (`.github/workflows/release.yml`) compile Windows et macOS et crée la release.
+
 ## Builds
 
 La CI GitLab (`.gitlab-ci.yml`) lance les tests puis produit :

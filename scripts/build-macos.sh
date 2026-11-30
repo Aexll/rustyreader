@@ -64,6 +64,13 @@ PLIST
 codesign --force --deep --sign - "$APP"
 
 ditto -c -k --keepParent "$APP" "$DIST/$APP_NAME-macos.zip"
-hdiutil create -volname "$APP_NAME" -srcfolder "$APP" -ov -format UDZO "$DIST/$APP_NAME-macos.dmg" >/dev/null
+# hdiutil échoue parfois sur les runners CI ("Resource busy") : quelques essais
+for attempt in 1 2 3 4 5; do
+  if hdiutil create -volname "$APP_NAME" -srcfolder "$APP" -ov -format UDZO "$DIST/$APP_NAME-macos.dmg" >/dev/null; then
+    break
+  fi
+  if [ "$attempt" = 5 ]; then exit 1; fi
+  sleep 5
+done
 
 echo "OK : $APP, $DIST/$APP_NAME-macos.zip, $DIST/$APP_NAME-macos.dmg"
