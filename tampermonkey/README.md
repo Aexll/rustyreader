@@ -16,7 +16,19 @@ Sélectionner du texte, puis au choix :
 
 - cliquer sur le bouton **▶ Lire** qui apparaît près de la sélection ;
 - appuyer sur **Alt+R** ;
-- menu Tampermonkey › *Lire la sélection (RSVP)*.
+- menu Tampermonkey › *Lire la sélection ou le presse-papiers (RSVP)*.
+
+### Google Docs, PDF et autres textes non sélectionnables
+
+Certaines pages ne laissent pas le script voir la sélection : Google Docs
+dessine son texte lui-même, et les lecteurs PDF des navigateurs n'acceptent
+aucun script. Dans ce cas, **copier le texte (Ctrl+C) puis appuyer sur Alt+R** :
+sans sélection visible, le script lit le presse-papiers (le navigateur demande
+l'autorisation la première fois). Les mots coupés en fin de ligne par un PDF
+(« lec- / ture ») sont recollés.
+
+Depuis le lecteur PDF du navigateur, où le script ne tourne pas, copier le
+texte puis faire Alt+R dans un autre onglet.
 
 | Touche | Action |
 |---|---|

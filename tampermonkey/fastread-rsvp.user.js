@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         FastRead RSVP — lecture rapide de la sélection
 // @namespace    https://github.com/Aexll/rustyreader
-// @version      1.0.1
-// @description  Sélectionnez du texte puis cliquez sur « Lire » (ou Alt+R) : les mots défilent un par un au centre de l'écran, une lettre en rouge.
+// @version      1.1.0
+// @description  Sélectionnez du texte puis cliquez sur « Lire » (ou Alt+R ; sans sélection, Alt+R lit le presse-papiers) : les mots défilent un par un au centre de l'écran, une lettre en rouge.
 // @match        *://*/*
 // @grant        GM_getValue
 // @grant        GM_setValue
@@ -47,7 +47,11 @@
   /** Découpe la sélection en mots ; la ponctuation isolée ("vraiment ?") est collée au mot précédent. */
   function tokenize(text) {
     const words = [];
-    const paragraphs = text.replace(/\r/g, "").split(/\n\s*\n/);
+    const paragraphs = text
+      .replace(/\r/g, "")
+      // mots coupés en fin de ligne (texte copié depuis un PDF) : « lec-\nture » → « lecture »
+      .replace(/(\p{L})[-­][ \t]*\n[ \t]*(\p{Ll})/gu, "$1$2")
+      .split(/\n\s*\n/);
     for (const para of paragraphs) {
       const start = words.length;
       for (const raw of para.replace(/--/g, "—").split(/\s+/)) {
@@ -265,8 +269,7 @@
       }
     }
 
-    state.onKey = onKey;
-    window.addEventListener("keydown", onKey, true);
+    state.onKey = onKey; // appelé par le gestionnaire global handleKey
     overlay.addEventListener("click", (e) => {
       if (e.target.closest && e.target.closest(".close")) closeReader();
       else setPlaying(!state.playing);
@@ -279,7 +282,6 @@
   function closeReader() {
     if (!reader) return;
     clearTimeout(reader.timer);
-    window.removeEventListener("keydown", reader.onKey, true);
     reader.host.remove();
     reader = null;
   }
@@ -340,24 +342,78 @@
     if (text) openReader(text);
   });
 
-  // Raccourci Alt+R
-  window.addEventListener("keydown", (e) => {
-    if (e.altKey && !e.ctrlKey && !e.metaKey && (e.key === "r" || e.key === "R" || e.code === "KeyR")) {
-      const text = selectedText();
-      if (text) {
-        e.preventDefault();
-        hideButton();
-        openReader(text);
-      }
+  /**
+   * Lit la sélection ; à défaut, le presse-papiers. Les sites qui dessinent
+   * leur texte eux-mêmes (Google Docs) ou les lecteurs PDF ne laissent pas voir
+   * la sélection : il suffit alors de copier le texte (Ctrl+C) avant Alt+R.
+   * `win` est la fenêtre qui a reçu l'action : c'est elle qui a le focus,
+   * condition pour que le navigateur autorise la lecture du presse-papiers.
+   */
+  function readSelectionOrClipboard(win) {
+    const text = selectedText();
+    if (text) {
+      hideButton();
+      openReader(text);
+      return;
     }
+    const tryRead = (w) => w.navigator.clipboard.readText();
+    let attempt;
+    try {
+      attempt = tryRead(win || window);
+    } catch (err) {
+      attempt = Promise.reject(err);
+    }
+    attempt
+      .catch(() => tryRead(window))
+      .then((clip) => {
+        if (clip && clip.trim()) openReader(clip);
+        else alert("FastRead : sélectionnez du texte, ou copiez-le (Ctrl+C) puis appuyez sur Alt+R.");
+      })
+      .catch(() => {
+        alert("FastRead : aucune sélection, et le presse-papiers n'est pas accessible.\n" +
+          "Autorisez l'accès au presse-papiers pour ce site, ou sélectionnez le texte directement.");
+      });
+  }
+
+  // Clavier : un seul gestionnaire, pour le lecteur ouvert et pour Alt+R
+  function handleKey(e) {
+    if (reader) {
+      reader.onKey(e);
+      return;
+    }
+    if (e.altKey && !e.ctrlKey && !e.metaKey && (e.key === "r" || e.key === "R" || e.code === "KeyR")) {
+      e.preventDefault();
+      e.stopPropagation();
+      readSelectionOrClipboard(e.view);
+    }
+  }
+  window.addEventListener("keydown", handleKey, true);
+
+  // Certains éditeurs (Google Docs) reçoivent la frappe dans une iframe
+  // invisible de même origine : on y écoute aussi le clavier.
+  const hookedDocs = new WeakSet();
+  function hookFrame(frame) {
+    try {
+      const doc = frame.contentDocument;
+      if (!doc || hookedDocs.has(doc)) return;
+      hookedDocs.add(doc);
+      doc.addEventListener("keydown", handleKey, true);
+    } catch (_) {
+      /* iframe d'une autre origine : inaccessible, et c'est normal */
+    }
+  }
+  window.addEventListener("blur", () => {
+    // le focus vient de passer dans une iframe
+    setTimeout(() => {
+      const a = document.activeElement;
+      if (a && a.tagName === "IFRAME") hookFrame(a);
+    }, 0);
   });
+  document.querySelectorAll("iframe").forEach(hookFrame);
 
   // Menu Tampermonkey
   if (typeof GM_registerMenuCommand === "function") {
-    GM_registerMenuCommand("Lire la sélection (RSVP)", () => {
-      const text = selectedText();
-      if (text) openReader(text);
-      else alert("FastRead : sélectionnez d'abord du texte.");
-    });
+    GM_registerMenuCommand("Lire la sélection ou le presse-papiers (RSVP)", () =>
+      readSelectionOrClipboard(window));
   }
 })();
