@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         FastRead RSVP — lecture rapide de la sélection
 // @namespace    https://github.com/Aexll/rustyreader
-// @version      1.0.0
+// @version      1.0.1
 // @description  Sélectionnez du texte puis cliquez sur « Lire » (ou Alt+R) : les mots défilent un par un au centre de l'écran, une lettre en rouge.
 // @match        *://*/*
 // @grant        GM_getValue
@@ -136,6 +136,18 @@
     .close:hover { color: #ECEAE6; }
   `;
 
+  /**
+   * Crée un élément sans passer par innerHTML : les sites qui imposent les
+   * « Trusted Types » (YouTube, Gmail, Google Docs…) refusent toute
+   * affectation de HTML sous forme de texte, ce qui ferait planter le script.
+   */
+  function el(tag, attrs = {}, ...children) {
+    const node = document.createElement(tag);
+    for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, v);
+    node.append(...children);
+    return node;
+  }
+
   let reader = null; // lecteur ouvert
 
   function openReader(text) {
@@ -145,19 +157,20 @@
 
     const host = document.createElement("div");
     const root = host.attachShadow({ mode: "closed" });
-    root.innerHTML = `
-      <style>${CSS}</style>
-      <div class="overlay" tabindex="-1">
-        <button class="close" title="Fermer (Échap)">×</button>
-        <div class="stage">
-          <div class="guide top"></div>
-          <div class="word"><span class="pre"></span><span class="orp"></span><span class="post"></span></div>
-          <div class="guide bottom"></div>
-          <div class="status"></div>
-        </div>
-        <div class="help">Espace : lecture/pause · ↑↓ : vitesse · ←→ : mot (Ctrl : phrase) · +/− : taille · Échap : fermer</div>
-        <div class="bar"><div></div></div>
-      </div>`;
+    root.append(
+      el("style", {}, CSS),
+      el("div", { class: "overlay", tabindex: "-1" },
+        el("button", { class: "close", title: "Fermer (Échap)" }, "×"),
+        el("div", { class: "stage" },
+          el("div", { class: "guide top" }),
+          el("div", { class: "word" },
+            el("span", { class: "pre" }), el("span", { class: "orp" }), el("span", { class: "post" })),
+          el("div", { class: "guide bottom" }),
+          el("div", { class: "status" })),
+        el("div", { class: "help" },
+          "Espace : lecture/pause · ↑↓ : vitesse · ←→ : mot (Ctrl : phrase) · +/− : taille · Échap : fermer"),
+        el("div", { class: "bar" }, el("div"))),
+    );
     document.documentElement.appendChild(host);
 
     const $ = (sel) => root.querySelector(sel);
@@ -281,8 +294,8 @@
   // Bouton « Lire » qui apparaît près de la sélection
   const btnHost = document.createElement("div");
   const btnRoot = btnHost.attachShadow({ mode: "closed" });
-  btnRoot.innerHTML = `
-    <style>
+  btnRoot.append(
+    el("style", {}, `
       button {
         all: initial; position: fixed; z-index: 2147483646; display: none;
         font: 600 13px Verdana, "Segoe UI", system-ui, sans-serif;
@@ -292,8 +305,9 @@
       }
       button:hover { background: #2b3f5c; }
       b { color: #FF4B3E; }
-    </style>
-    <button title="Lire la sélection en mode RSVP (Alt+R)"><b>▶</b> Lire</button>`;
+    `),
+    el("button", { title: "Lire la sélection en mode RSVP (Alt+R)" }, el("b", {}, "▶"), " Lire"),
+  );
   const btn = btnRoot.querySelector("button");
   document.documentElement.appendChild(btnHost);
 
