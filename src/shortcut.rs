@@ -158,7 +158,8 @@ mod imp {
 
     impl GlobalShortcut {
         /// À appeler depuis le fil principal (exigence de macOS).
-        pub fn new(ctx: &egui::Context) -> Result<Self, String> {
+        /// `window` : la fenêtre de FastRead (HWND sous Windows), à ramener au premier plan.
+        pub fn new(ctx: &egui::Context, window: Option<isize>) -> Result<Self, String> {
             let manager = GlobalHotKeyManager::new()
                 .map_err(|e| format!("Raccourci global indisponible : {e}"))?;
             let (tx, rx) = channel();
@@ -172,8 +173,7 @@ mod imp {
                 std::thread::spawn(move || {
                     let captured = capture();
                     let _ = tx.send(captured);
-                    ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
-                    ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+                    bring_to_front(&ctx, window);
                     ctx.request_repaint();
                     busy.store(false, Ordering::SeqCst);
                 });
@@ -258,6 +258,60 @@ mod imp {
         }
     }
 
+    /// Ramène FastRead au premier plan.
+    ///
+    /// Windows refuse souvent qu'un programme en arrière-plan prenne le
+    /// premier plan : on s'attache donc à la file d'entrée de la fenêtre
+    /// active (ce qui nous en donne le droit), et en dernier recours on
+    /// simule un appui sur Alt, comme le fait winit.
+    #[cfg(windows)]
+    fn bring_to_front(_ctx: &egui::Context, window: Option<isize>) {
+        use windows_sys::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
+        use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+            KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, VK_MENU, keybd_event,
+        };
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            BringWindowToTop, GetForegroundWindow, GetWindowThreadProcessId, HWND_NOTOPMOST,
+            HWND_TOPMOST, IsIconic, SW_RESTORE, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW,
+            SetForegroundWindow, SetWindowPos, ShowWindow,
+        };
+        let Some(hwnd) = window else { return };
+        let hwnd = hwnd as windows_sys::Win32::Foundation::HWND;
+        unsafe {
+            if IsIconic(hwnd) != 0 {
+                ShowWindow(hwnd, SW_RESTORE);
+            }
+            let foreground = GetForegroundWindow();
+            if foreground == hwnd {
+                return;
+            }
+            let me = GetCurrentThreadId();
+            let other = GetWindowThreadProcessId(foreground, std::ptr::null_mut());
+            let attached = other != 0 && other != me && AttachThreadInput(me, other, 1) != 0;
+
+            let flags = SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW;
+            SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0, flags);
+            SetWindowPos(hwnd, HWND_NOTOPMOST, 0, 0, 0, 0, flags);
+            BringWindowToTop(hwnd);
+            SetForegroundWindow(hwnd);
+
+            if GetForegroundWindow() != hwnd {
+                keybd_event(VK_MENU as u8, 0, KEYEVENTF_EXTENDEDKEY, 0);
+                keybd_event(VK_MENU as u8, 0, KEYEVENTF_EXTENDEDKEY | KEYEVENTF_KEYUP, 0);
+                SetForegroundWindow(hwnd);
+            }
+            if attached {
+                AttachThreadInput(me, other, 0);
+            }
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    fn bring_to_front(ctx: &egui::Context, _window: Option<isize>) {
+        ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+        ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+    }
+
     /// Simule Ctrl+C (Cmd+C sur Mac).
     fn send_copy() {
         use enigo::{Direction, Enigo, Key, Keyboard, Settings};
@@ -320,7 +374,7 @@ mod imp {
     pub struct GlobalShortcut;
 
     impl GlobalShortcut {
-        pub fn new(_ctx: &egui::Context) -> Result<Self, String> {
+        pub fn new(_ctx: &egui::Context, _window: Option<isize>) -> Result<Self, String> {
             Err("Le raccourci global n'est disponible que sur Windows et macOS.".to_owned())
         }
         pub fn set(&mut self, _spec: &str) -> Result<(), String> {

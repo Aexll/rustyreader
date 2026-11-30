@@ -1284,6 +1284,7 @@ dependencies = [
  "enigo",
  "global-hotkey",
  "pdf-extract",
+ "raw-window-handle",
  "rfd",
  "serde",
  "windows-sys 0.61.2",

@@ -243,7 +243,18 @@ impl FastReadApp {
             recording_shortcut: false,
         };
 
-        match GlobalShortcut::new(&cc.egui_ctx) {
+        // fenêtre native, pour que le raccourci global puisse la ramener au premier plan
+        #[cfg(windows)]
+        let window = {
+            use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+            cc.window_handle().ok().and_then(|h| match h.as_raw() {
+                RawWindowHandle::Win32(w) => Some(w.hwnd.get()),
+                _ => None,
+            })
+        };
+        #[cfg(not(windows))]
+        let window = None;
+        match GlobalShortcut::new(&cc.egui_ctx, window) {
             Ok(mut s) => {
                 app.shortcut_error = s.set(&app.persist.settings.global_shortcut).err();
                 app.shortcut = Some(s);
