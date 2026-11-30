@@ -14,6 +14,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::book::{Book, Voice};
 use crate::dialogue::{NARRATOR, VOICE_A, VOICE_B};
+use crate::shortcut::{self, Captured, GlobalShortcut};
 use crate::source;
 
 // ---------------------------------------------------------------------------
@@ -134,11 +135,14 @@ struct Settings {
     show_speaker_name: bool,
     show_context: bool,
     smart_pauses: bool,
+    /// Raccourci global « lire la sélection » (voir `shortcut.rs`)
+    global_shortcut: String,
 }
 
 impl Default for Settings {
     fn default() -> Self {
         Settings {
+            global_shortcut: shortcut::DEFAULT.to_owned(),
             wpm: 300,
             font_size: 64.0,
             color_speakers: true,
@@ -202,6 +206,10 @@ pub struct FastReadApp {
     speaker_colors: Vec<Color32>,
     local_files: Vec<PathBuf>,
     scrolled_to: Option<usize>,
+    shortcut: Option<GlobalShortcut>,
+    shortcut_error: Option<String>,
+    /// les réglages attendent la nouvelle combinaison du raccourci global
+    recording_shortcut: bool,
 }
 
 impl FastReadApp {
@@ -230,7 +238,18 @@ impl FastReadApp {
             speaker_colors: Vec::new(),
             local_files: find_local_books(),
             scrolled_to: None,
+            shortcut: None,
+            shortcut_error: None,
+            recording_shortcut: false,
         };
+
+        match GlobalShortcut::new(&cc.egui_ctx) {
+            Ok(mut s) => {
+                app.shortcut_error = s.set(&app.persist.settings.global_shortcut).err();
+                app.shortcut = Some(s);
+            }
+            Err(e) => app.shortcut_error = Some(e),
+        }
 
         let start = initial.or_else(|| {
             app.persist
@@ -287,9 +306,9 @@ impl FastReadApp {
         let Some((path, rx)) = &self.loading else { return };
         match rx.try_recv() {
             Ok(Ok(book)) => {
-                let path = path.clone();
+                let key = path.to_string_lossy().into_owned();
                 self.loading = None;
-                self.install(book, &path, ctx);
+                self.install(book, Some(key), ctx);
             }
             Ok(Err(e)) => {
                 self.error = Some(e);
@@ -303,9 +322,43 @@ impl FastReadApp {
         }
     }
 
-    fn install(&mut self, book: Book, path: &Path, ctx: &egui::Context) {
-        let key = path.to_string_lossy().into_owned();
+    /// Texte reçu du raccourci global : on le lit tout de suite.
+    fn poll_shortcut(&mut self, ctx: &egui::Context) {
+        let Some(captured) = self.shortcut.as_ref().and_then(GlobalShortcut::try_recv) else {
+            return;
+        };
+        let now = ctx.input(|i| i.time);
+        let (text, title) = match captured {
+            Captured::Selection(t) => (t, "Texte sélectionné"),
+            Captured::Clipboard(t) => (t, "Presse-papiers"),
+            Captured::Nothing => {
+                self.toast = Some(("Aucun texte sélectionné ni copié".to_owned(), now + 2.5));
+                return;
+            }
+        };
+        let paragraphs = source::paragraphs_from_text(&text);
+        if paragraphs.is_empty() {
+            self.toast = Some(("Aucun texte à lire".to_owned(), now + 2.5));
+            return;
+        }
+        self.remember_position();
+        self.loading = None;
+        self.error = None;
+        let book = Book::build(source::Document {
+            title: title.to_owned(),
+            paragraphs,
+        });
+        self.install(book, None, ctx);
+        self.show_chapters = false;
+        self.show_settings = false;
+        self.show_help = false;
+        self.set_playing(true, now);
+        self.next_at += 0.4; // le temps que la fenêtre passe au premier plan
+    }
 
+    /// `key` : chemin du livre, pour mémoriser la position ; `None` pour un
+    /// texte venu du raccourci global (ni position ni « récents »).
+    fn install(&mut self, book: Book, key: Option<String>, ctx: &egui::Context) {
         // Couleurs : les personnages qui parlent le plus reçoivent les couleurs les plus distinctes.
         let mut order: Vec<usize> = (0..book.speakers.len())
             .filter(|&i| !book.speakers[i].generic)
@@ -320,11 +373,14 @@ impl FastReadApp {
         colors[NARRATOR as usize] = NARRATOR_COLOR;
         self.speaker_colors = colors;
 
+        let key = key.unwrap_or_default();
         let saved = self.persist.progress.get(&key).copied().unwrap_or_default();
         self.pos = saved.pos.min(book.words.len().saturating_sub(1));
-        self.persist.recent.retain(|r| r != &key);
-        self.persist.recent.insert(0, key.clone());
-        self.persist.recent.truncate(8);
+        if !key.is_empty() {
+            self.persist.recent.retain(|r| r != &key);
+            self.persist.recent.insert(0, key.clone());
+            self.persist.recent.truncate(8);
+        }
         ctx.send_viewport_cmd(egui::ViewportCommand::Title(format!(
             "{} — FastRead",
             book.title
@@ -336,6 +392,9 @@ impl FastReadApp {
     }
 
     fn remember_position(&mut self) {
+        if self.book_key.is_empty() {
+            return; // texte ponctuel (raccourci global) : rien à mémoriser
+        }
         if let Some(book) = &self.book {
             self.persist.progress.insert(
                 self.book_key.clone(),
@@ -519,6 +578,59 @@ impl FastReadApp {
             self.open(path, ctx);
         }
 
+        // enregistrement d'un nouveau raccourci global : on capte la prochaine combinaison
+        if self.recording_shortcut {
+            let mut result: Option<Option<Result<String, String>>> = None;
+            ctx.input_mut(|i| {
+                i.events.retain(|e| match e {
+                    egui::Event::Key {
+                        key,
+                        physical_key,
+                        pressed: true,
+                        modifiers,
+                        ..
+                    } => {
+                        // on attend la touche principale : Ctrl, Alt… seuls ne comptent pas
+                        let modifier_only = matches!(
+                            key,
+                            Key::ShiftLeft
+                                | Key::ShiftRight
+                                | Key::ControlLeft
+                                | Key::ControlRight
+                                | Key::AltLeft
+                                | Key::AltRight
+                                | Key::SuperLeft
+                                | Key::SuperRight
+                        );
+                        if result.is_none() && !modifier_only {
+                            // Mac : position physique de la touche (ce qu'attend le système)
+                            let k = if cfg!(target_os = "macos") {
+                                physical_key.unwrap_or(*key)
+                            } else {
+                                *key
+                            };
+                            result = Some(if *key == Key::Escape && modifiers.is_none() {
+                                None
+                            } else {
+                                Some(shortcut::from_egui(k, *modifiers))
+                            });
+                        }
+                        false
+                    }
+                    egui::Event::Key { .. }
+                    | egui::Event::Text(_)
+                    | egui::Event::Copy
+                    | egui::Event::Cut
+                    | egui::Event::Paste(_) => false,
+                    _ => true,
+                });
+            });
+            if let Some(r) = result {
+                self.finish_recording(r, ctx);
+            }
+            return;
+        }
+
         let mut actions = Vec::new();
         ctx.input_mut(|i| {
             let shift = i.modifiers.shift;
@@ -588,6 +700,45 @@ impl FastReadApp {
         });
         for a in actions {
             self.apply(a, ctx);
+        }
+    }
+
+    fn start_recording(&mut self) {
+        self.recording_shortcut = true;
+        self.shortcut_error = None;
+        if let Some(s) = &mut self.shortcut {
+            s.suspend(); // sinon la combinaison actuelle n'arriverait pas jusqu'à nous
+        }
+    }
+
+    /// `None` : annulé (Échap) ; `Some(Err)` : combinaison refusée, on attend la suivante.
+    fn finish_recording(&mut self, result: Option<Result<String, String>>, ctx: &egui::Context) {
+        let old = self.persist.settings.global_shortcut.clone();
+        let Some(shortcut) = &mut self.shortcut else {
+            self.recording_shortcut = false;
+            return;
+        };
+        match result {
+            None => {
+                self.recording_shortcut = false;
+                self.shortcut_error = shortcut.set(&old).err();
+            }
+            Some(Err(msg)) => self.shortcut_error = Some(msg),
+            Some(Ok(spec)) => {
+                self.recording_shortcut = false;
+                match shortcut.set(&spec) {
+                    Ok(()) => {
+                        let now = ctx.input(|i| i.time);
+                        self.toast = Some((format!("Raccourci : {}", shortcut::display(&spec)), now + 1.6));
+                        self.persist.settings.global_shortcut = spec;
+                        self.shortcut_error = None;
+                    }
+                    Err(e) => {
+                        let _ = shortcut.set(&old);
+                        self.shortcut_error = Some(e);
+                    }
+                }
+            }
         }
     }
 
@@ -1043,6 +1194,10 @@ impl FastReadApp {
 
         if self.show_settings {
             let mut open = true;
+            let mut record = false;
+            let recording = self.recording_shortcut;
+            let shortcut_error = self.shortcut_error.clone();
+            let shortcut_available = self.shortcut.is_some();
             egui::Window::new("Réglages")
                 .open(&mut open)
                 .collapsible(false)
@@ -1082,6 +1237,38 @@ impl FastReadApp {
                     ui.checkbox(&mut s.show_speaker_name, "Afficher le nom de celui qui parle");
                     ui.checkbox(&mut s.show_context, "Afficher le texte autour en pause");
 
+                    ui.add_space(10.0);
+                    ui.separator();
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new("Raccourci global").strong());
+                        let (label, color) = if recording {
+                            ("Tapez la combinaison… (Échap : annuler)".to_owned(), ACCENT)
+                        } else {
+                            (shortcut::display(&s.global_shortcut), TEXT)
+                        };
+                        let button = ui
+                            .add_enabled(shortcut_available, egui::Button::new(RichText::new(label).color(color)))
+                            .on_hover_text("Cliquez, puis tapez la nouvelle combinaison");
+                        if button.clicked() && !recording {
+                            record = true;
+                        }
+                    });
+                    ui.label(
+                        RichText::new(if cfg!(target_os = "macos") {
+                            "Depuis n'importe quelle application : lit le texte sélectionné, \
+                             sinon le presse-papiers. FastRead doit rester ouvert (même réduit). \
+                             macOS demande d'autoriser FastRead dans Confidentialité › Accessibilité."
+                        } else {
+                            "Depuis n'importe quelle application : lit le texte sélectionné, \
+                             sinon le presse-papiers. FastRead doit rester ouvert (même réduit)."
+                        })
+                        .small()
+                        .color(DIM),
+                    );
+                    if let Some(err) = &shortcut_error {
+                        ui.label(RichText::new(err).small().color(RED));
+                    }
+
                     if let Some(book) = &self.book {
                         ui.add_space(10.0);
                         ui.separator();
@@ -1111,6 +1298,12 @@ impl FastReadApp {
                     }
                 });
             self.show_settings = open;
+            if record {
+                self.start_recording();
+            }
+        }
+        if !self.show_settings && self.recording_shortcut {
+            self.finish_recording(None, ctx); // fenêtre fermée pendant l'enregistrement
         }
 
         if self.show_help {
@@ -1123,7 +1316,9 @@ impl FastReadApp {
                 .show(ctx, |ui| {
                     let sentence_keys = format!("{CMD}+←  {CMD}+→");
                     let open_keys = format!("{CMD}+O");
+                    let global_keys = shortcut::display(&self.persist.settings.global_shortcut);
                     let rows = [
+                        (global_keys.as_str(), "Lire la sélection d'une autre application (partout)"),
                         ("Espace / clic", "Lecture / pause"),
                         ("↑  ↓", "Vitesse ±25 mots/min (Maj : ±100)"),
                         ("←  →", "Mot précédent / suivant (Maj : 10 mots)"),
@@ -1160,6 +1355,7 @@ impl eframe::App for FastReadApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         self.poll_loading(&ctx);
+        self.poll_shortcut(&ctx);
         self.handle_input(&ctx);
         self.tick(&ctx);
 

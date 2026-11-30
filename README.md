@@ -30,6 +30,22 @@ cargo run --release -- livre.pdf
 | P | Changer de police |
 | H | Aide |
 
+### Raccourci global : lire depuis n'importe quelle application
+
+Sélectionnez du texte dans n'importe quelle application (navigateur, Word,
+Google Docs, lecteur PDF…) puis appuyez sur **Ctrl+Espace** : FastRead passe
+au premier plan et lit la sélection. Sans sélection, il lit le contenu du
+presse-papiers.
+
+- FastRead doit être ouvert (il peut être réduit).
+- Le raccourci se change dans *Réglages › Raccourci global* : cliquer sur le
+  bouton puis taper la nouvelle combinaison (Échap pour annuler).
+- Pour lire la sélection, FastRead simule un Ctrl+C (Cmd+C sur Mac), puis
+  remet le presse-papiers dans son état d'origine (texte seulement).
+- **macOS** : au premier usage, autoriser FastRead dans *Réglages Système ›
+  Confidentialité et sécurité › Accessibilité*. Ctrl+Espace y sert parfois à
+  changer de langue de clavier : choisir alors une autre combinaison.
+
 ## Téléchargement
 
 Les versions prêtes à l'emploi (Windows et macOS) sont dans les

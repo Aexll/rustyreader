@@ -3,6 +3,7 @@
 mod app;
 mod book;
 mod dialogue;
+mod shortcut;
 mod source;
 
 use std::path::PathBuf;
