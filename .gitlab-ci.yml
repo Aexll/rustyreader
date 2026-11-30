@@ -1,0 +1,69 @@
+# CI de FastRead : tests, puis exécutables Windows et macOS téléchargeables
+# (onglet Build > Artifacts du pipeline).
+
+stages:
+  - test
+  - build
+
+variables:
+  CARGO_HOME: "$CI_PROJECT_DIR/.cargo"
+  CARGO_TERM_COLOR: always
+
+.cargo-cache: &cargo-cache
+  cache:
+    key: "$CI_JOB_NAME"
+    paths:
+      - .cargo/registry/index
+      - .cargo/registry/cache
+      - target/
+
+test:
+  stage: test
+  image: rust:latest
+  <<: *cargo-cache
+  script:
+    - cargo test --locked
+
+# Windows : compilé depuis Linux (MinGW), fonctionne avec les runners gratuits.
+build-windows:
+  stage: build
+  image: rust:latest
+  <<: *cargo-cache
+  needs: [test]
+  before_script:
+    - apt-get update -qq && apt-get install -y -qq gcc-mingw-w64-x86-64 zip
+    - rustup target add x86_64-pc-windows-gnu
+  script:
+    - cargo build --release --locked --target x86_64-pc-windows-gnu
+    - mkdir -p dist/FastRead
+    - cp target/x86_64-pc-windows-gnu/release/fastread.exe dist/FastRead/FastRead.exe
+    - cp assets/fonts/OFL.txt dist/FastRead/LICENSE-police.txt
+    - cd dist && zip -r FastRead-windows.zip FastRead
+  artifacts:
+    name: "FastRead-windows-$CI_COMMIT_SHORT_SHA"
+    paths:
+      - dist/FastRead-windows.zip
+    expire_in: 30 days
+
+# macOS : runner Mac hébergé par GitLab (Apple Silicon).
+# Ces runners sont réservés aux offres Premium / Ultimate de GitLab.com ;
+# sinon, enregistrer son propre Mac comme runner (tag "macos") et adapter `tags`.
+build-macos:
+  stage: build
+  tags:
+    - saas-macos-medium-m1
+  image: macos-15-xcode-16
+  needs: [test]
+  variables:
+    CARGO_HOME: "$HOME/.cargo"
+  before_script:
+    - curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
+    - source "$HOME/.cargo/env"
+  script:
+    - bash scripts/build-macos.sh
+  artifacts:
+    name: "FastRead-macos-$CI_COMMIT_SHORT_SHA"
+    paths:
+      - dist/FastRead-macos.dmg
+      - dist/FastRead-macos.zip
+    expire_in: 30 days

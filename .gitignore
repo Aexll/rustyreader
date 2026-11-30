@@ -1,0 +1,7 @@
+/target
+/dist
+/.cargo
+
+# livres de test (ne pas versionner)
+*.pdf
+*.epub
