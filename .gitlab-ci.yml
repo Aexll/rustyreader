@@ -45,13 +45,17 @@ build-windows:
       - dist/FastRead-windows.zip
     expire_in: 30 days
 
-# macOS : runner Mac hébergé par GitLab (Apple Silicon).
-# Ces runners sont réservés aux offres Premium / Ultimate de GitLab.com ;
-# sinon, enregistrer son propre Mac comme runner (tag "macos") et adapter `tags`.
+# macOS : nécessite un runner Mac, absent par défaut sur GitLab.com gratuit.
+# Le job ne s'exécute que si la variable MACOS_RUNNER_TAG est définie
+# (Paramètres › CI/CD › Variables), avec le tag du runner Mac à utiliser :
+#   - runner Mac hébergé par GitLab (Premium/Ultimate) : saas-macos-medium-m1
+#   - ou son propre Mac enregistré comme runner (shell executor) : par ex. macos
 build-macos:
   stage: build
+  rules:
+    - if: $MACOS_RUNNER_TAG
   tags:
-    - saas-macos-medium-m1
+    - $MACOS_RUNNER_TAG
   image: macos-15-xcode-16
   needs: [test]
   variables:
