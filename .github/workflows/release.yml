@@ -38,7 +38,8 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force dist/FastRead | Out-Null
           Copy-Item target/release/fastread.exe dist/FastRead/FastRead.exe
-          Copy-Item assets/fonts/OFL.txt dist/FastRead/LICENSE-police.txt
+          New-Item -ItemType Directory -Force dist/FastRead/licences-polices | Out-Null
+          Copy-Item assets/fonts/OFL-*.txt dist/FastRead/licences-polices/
           Compress-Archive -Path dist/FastRead -DestinationPath dist/FastRead-windows.zip
       - uses: actions/upload-artifact@v4
         with:

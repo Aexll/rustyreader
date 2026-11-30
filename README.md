@@ -2,7 +2,8 @@
 
 Lecture rapide mot à mot (méthode RSVP) : les mots défilent au centre de l'écran,
 une lettre de fixation en rouge, avec détection des dialogues (couleur et nom du
-personnage qui parle). Mode sombre, police Atkinson Hyperlegible.
+personnage qui parle). Mode sombre, polices lisibles au choix : Atkinson Hyperlegible,
+Lexend, Andika et OpenDyslexic (pour les dyslexiques), touche **P** ou *Réglages*.
 
 Formats : PDF (avec texte, pas les scans) et TXT.
 
@@ -26,6 +27,7 @@ cargo run --release -- livre.pdf
 | C | Chapitres |
 | + − | Taille du texte |
 | F / F11 | Plein écran |
+| P | Changer de police |
 | H | Aide |
 
 ## Téléchargement

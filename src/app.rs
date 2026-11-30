@@ -60,9 +60,74 @@ const MAX_WPM: u32 = 1500;
 // ---------------------------------------------------------------------------
 // État sauvegardé
 
+/// Police de lecture (toutes sous licence SIL Open Font License, intégrées au programme).
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Default, Debug)]
+enum ReadingFont {
+    #[default]
+    Atkinson,
+    Lexend,
+    Andika,
+    OpenDyslexic,
+}
+
+impl ReadingFont {
+    const ALL: [ReadingFont; 4] = [
+        ReadingFont::Atkinson,
+        ReadingFont::Lexend,
+        ReadingFont::Andika,
+        ReadingFont::OpenDyslexic,
+    ];
+
+    fn key(self) -> &'static str {
+        match self {
+            ReadingFont::Atkinson => "atkinson",
+            ReadingFont::Lexend => "lexend",
+            ReadingFont::Andika => "andika",
+            ReadingFont::OpenDyslexic => "opendyslexic",
+        }
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            ReadingFont::Atkinson => "Atkinson Hyperlegible",
+            ReadingFont::Lexend => "Lexend",
+            ReadingFont::Andika => "Andika",
+            ReadingFont::OpenDyslexic => "OpenDyslexic",
+        }
+    }
+
+    fn hint(self) -> &'static str {
+        match self {
+            ReadingFont::Atkinson => "Lettres très distinctes (l, I, 1, 0, O) ; conçue pour les malvoyants.",
+            ReadingFont::Lexend => "Espacement large, pensée pour la fluidité de lecture.",
+            ReadingFont::Andika => "Formes simples et claires, pensée pour les lecteurs débutants.",
+            ReadingFont::OpenDyslexic => "Bas des lettres alourdi pour limiter les inversions : pour les dyslexiques.",
+        }
+    }
+
+    fn family(self, bold: bool) -> FontFamily {
+        let suffix = if bold { "-bold" } else { "" };
+        FontFamily::Name(format!("read-{}{suffix}", self.key()).into())
+    }
+
+    /// Resserrement des lettres (en fraction de la taille) : OpenDyslexic a des chasses très larges.
+    fn letter_spacing(self) -> f32 {
+        match self {
+            ReadingFont::OpenDyslexic => -0.15,
+            _ => 0.0,
+        }
+    }
+
+    fn next(self) -> ReadingFont {
+        let i = Self::ALL.iter().position(|f| *f == self).unwrap_or(0);
+        Self::ALL[(i + 1) % Self::ALL.len()]
+    }
+}
+
 #[derive(Serialize, Deserialize, Clone)]
 #[serde(default)]
 struct Settings {
+    font: ReadingFont,
     wpm: u32,
     font_size: f32,
     color_speakers: bool,
@@ -80,6 +145,7 @@ impl Default for Settings {
             show_speaker_name: true,
             show_context: true,
             smart_pauses: true,
+            font: ReadingFont::default(),
         }
     }
 }
@@ -117,6 +183,7 @@ enum Action {
     Escape,
     ToggleChapters,
     ToggleHelp,
+    NextFont,
 }
 
 pub struct FastReadApp {
@@ -363,6 +430,12 @@ impl FastReadApp {
                 }
                 return;
             }
+            Action::NextFont => {
+                let s = &mut self.persist.settings;
+                s.font = s.font.next();
+                self.toast = Some((s.font.label().to_owned(), now + 1.4));
+                return;
+            }
             Action::ToggleHelp => {
                 self.show_help = !self.show_help;
                 return;
@@ -505,6 +578,9 @@ impl FastReadApp {
             }
             if take(Modifiers::NONE, Key::C) > 0 {
                 actions.push(Action::ToggleChapters);
+            }
+            if take(Modifiers::NONE, Key::P) > 0 {
+                actions.push(Action::NextFont);
             }
             if take(Modifiers::NONE, Key::F1) > 0 || take(Modifiers::NONE, Key::H) > 0 {
                 actions.push(Action::ToggleHelp);
@@ -708,12 +784,18 @@ impl FastReadApp {
 
         // le mot
         let color = self.voice_color(w.voice);
-        let family = if w.voice == Voice::Heading {
-            FontFamily::Name("bold".into())
-        } else {
-            FontFamily::Proportional
-        };
-        draw_word(&painter, &w.text, w.orp, pos2(cx, cy), fs, family, color, RED, rect.width() * 0.47);
+        let family = s.font.family(w.voice == Voice::Heading);
+        draw_word(
+            &painter,
+            &w.text,
+            w.orp,
+            pos2(cx, cy),
+            fs,
+            (family, s.font.letter_spacing()),
+            color,
+            RED,
+            rect.width() * 0.47,
+        );
 
         // nom du personnage qui parle
         if s.show_speaker_name {
@@ -727,7 +809,7 @@ impl FastReadApp {
                     pos2(cx, top_y - 10.0),
                     Align2::CENTER_BOTTOM,
                     label,
-                    FontId::proportional((fs * 0.32).max(16.0)),
+                    FontId::new((fs * 0.32).max(16.0), s.font.family(false)),
                     if s.color_speakers { color } else { DIM },
                 );
             }
@@ -798,7 +880,11 @@ impl FastReadApp {
                         for wi in para.start..para.end {
                             let w = &book.words[wi];
                             let base = self.voice_color(w.voice);
-                            let mut text = RichText::new(&w.text).size(19.0);
+                            let heading = w.voice == Voice::Heading;
+                            let mut text = RichText::new(&w.text)
+                                .size(19.0)
+                                .family(self.persist.settings.font.family(heading))
+                                .extra_letter_spacing(self.persist.settings.font.letter_spacing() * 19.0);
                             text = if wi == self.pos {
                                 text.color(Color32::WHITE).background_color(HIGHLIGHT_BG)
                             } else if current_para {
@@ -806,9 +892,6 @@ impl FastReadApp {
                             } else {
                                 text.color(base.gamma_multiply(0.4))
                             };
-                            if w.voice == Voice::Heading {
-                                text = text.strong();
-                            }
                             let mut r = ui.add(
                                 egui::Label::new(text)
                                     .sense(Sense::click())
@@ -976,7 +1059,23 @@ impl FastReadApp {
                         ui.label("Taille du mot");
                         ui.add(egui::Slider::new(&mut s.font_size, 24.0..=160.0).suffix(" px"));
                         ui.end_row();
+                        ui.label("Police");
+                        egui::ComboBox::from_id_salt("font")
+                            .width(220.0)
+                            .selected_text(RichText::new(s.font.label()).family(s.font.family(false)))
+                            .show_ui(ui, |ui| {
+                                for f in ReadingFont::ALL {
+                                    ui.selectable_value(
+                                        &mut s.font,
+                                        f,
+                                        RichText::new(f.label()).size(18.0).family(f.family(false)),
+                                    )
+                                    .on_hover_text(f.hint());
+                                }
+                            });
+                        ui.end_row();
                     });
+                    ui.label(RichText::new(s.font.hint()).small().color(DIM));
                     ui.add_space(6.0);
                     ui.checkbox(&mut s.smart_pauses, "Pauses naturelles (ponctuation, mots longs)");
                     ui.checkbox(&mut s.color_speakers, "Couleur différente pour chaque personnage");
@@ -1033,6 +1132,7 @@ impl FastReadApp {
                         ("Page↑  Page↓", "Paragraphe précédent / suivant"),
                         ("Début  Fin", "Début du chapitre / chapitre suivant"),
                         ("C", "Table des chapitres"),
+                        ("P", "Changer de police"),
                         ("+  −", "Taille du texte"),
                         ("F  /  F11", "Plein écran"),
                         (open_keys.as_str(), "Ouvrir un livre"),
@@ -1133,7 +1233,7 @@ fn draw_word(
     orp: usize,
     center: Pos2,
     size: f32,
-    family: FontFamily,
+    (family, spacing_em): (FontFamily, f32),
     color: Color32,
     orp_color: Color32,
     max_half_width: f32,
@@ -1148,26 +1248,38 @@ fn draw_word(
     let post: String = chars[orp + 1..].iter().collect();
 
     let layout = |size: f32| {
-        let font = FontId::new(size, family.clone());
-        (
-            painter.layout_no_wrap(pre.clone(), font.clone(), color),
-            painter.layout_no_wrap(mid.clone(), font.clone(), orp_color),
-            painter.layout_no_wrap(post.clone(), font, color),
-        )
+        let part = |text: &String, color: Color32| {
+            let format = egui::TextFormat {
+                font_id: FontId::new(size, family.clone()),
+                color,
+                extra_letter_spacing: spacing_em * size,
+                ..Default::default()
+            };
+            painter.layout_job(egui::text::LayoutJob::single_section(text.clone(), format))
+        };
+        (part(&pre, color), part(&mid, orp_color), part(&post, color))
     };
     let (mut g_pre, mut g_mid, mut g_post) = layout(size);
     let needed = (g_pre.size().x.max(g_post.size().x)) + g_mid.size().x / 2.0;
+    let mut used_size = size;
     if needed > max_half_width {
         // mot très long : on réduit la taille pour qu'il tienne à l'écran
-        (g_pre, g_mid, g_post) = layout(size * max_half_width / needed);
+        used_size = size * max_half_width / needed;
+        (g_pre, g_mid, g_post) = layout(used_size);
     }
+    // l'espacement s'applique entre les lettres, donc aussi entre les trois morceaux
+    let gap = spacing_em * used_size;
     let y = center.y - g_mid.size().y / 2.0;
     let mx = center.x - g_mid.size().x / 2.0;
     let mid_w = g_mid.size().x;
     let pre_w = g_pre.size().x;
-    painter.galley(pos2(mx - pre_w, y), g_pre, color);
+    if !pre.is_empty() {
+        painter.galley(pos2(mx - pre_w - gap, y), g_pre, color);
+    }
     painter.galley(pos2(mx, y), g_mid, orp_color);
-    painter.galley(pos2(mx + mid_w, y), g_post, color);
+    if !post.is_empty() {
+        painter.galley(pos2(mx + mid_w + gap, y), g_post, color);
+    }
 }
 
 fn fmt_duration(secs: f64) -> String {
@@ -1199,24 +1311,56 @@ fn find_local_books() -> Vec<PathBuf> {
 }
 
 fn setup_fonts(ctx: &egui::Context) {
+    // (clé, régulier, gras)
+    const FONTS: [(&str, &[u8], &[u8]); 4] = [
+        (
+            "atkinson",
+            include_bytes!("../assets/fonts/AtkinsonHyperlegible-Regular.ttf"),
+            include_bytes!("../assets/fonts/AtkinsonHyperlegible-Bold.ttf"),
+        ),
+        (
+            "lexend",
+            include_bytes!("../assets/fonts/Lexend-Regular.ttf"),
+            include_bytes!("../assets/fonts/Lexend-SemiBold.ttf"),
+        ),
+        (
+            "andika",
+            include_bytes!("../assets/fonts/Andika-Regular.ttf"),
+            include_bytes!("../assets/fonts/Andika-Bold.ttf"),
+        ),
+        (
+            "opendyslexic",
+            include_bytes!("../assets/fonts/OpenDyslexic-Regular.otf"),
+            include_bytes!("../assets/fonts/OpenDyslexic-Bold.otf"),
+        ),
+    ];
+
     let mut fonts = egui::FontDefinitions::default();
-    fonts.font_data.insert(
-        "atkinson".to_owned(),
-        Arc::new(egui::FontData::from_static(include_bytes!(
-            "../assets/fonts/AtkinsonHyperlegible-Regular.ttf"
-        ))),
-    );
-    fonts.font_data.insert(
-        "atkinson-bold".to_owned(),
-        Arc::new(egui::FontData::from_static(include_bytes!(
-            "../assets/fonts/AtkinsonHyperlegible-Bold.ttf"
-        ))),
-    );
-    let proportional = fonts.families.entry(FontFamily::Proportional).or_default();
-    proportional.insert(0, "atkinson".to_owned());
-    let mut bold = vec!["atkinson-bold".to_owned()];
-    bold.extend(proportional.iter().skip(1).cloned());
-    fonts.families.insert(FontFamily::Name("bold".into()), bold);
+    // polices de secours d'egui (symboles, emoji) pour les caractères absents
+    let fallbacks: Vec<String> = fonts.families[&FontFamily::Proportional].clone();
+    for (key, regular, bold) in FONTS {
+        let bold_key = format!("{key}-bold");
+        fonts
+            .font_data
+            .insert(key.to_owned(), Arc::new(egui::FontData::from_static(regular)));
+        fonts
+            .font_data
+            .insert(bold_key.clone(), Arc::new(egui::FontData::from_static(bold)));
+        for (name, first) in [
+            (format!("read-{key}"), key.to_owned()),
+            (format!("read-{bold_key}"), bold_key),
+        ] {
+            let mut list = vec![first];
+            list.extend(fallbacks.iter().cloned());
+            fonts.families.insert(FontFamily::Name(name.into()), list);
+        }
+    }
+    // l'interface reste en Atkinson Hyperlegible
+    fonts
+        .families
+        .entry(FontFamily::Proportional)
+        .or_default()
+        .insert(0, "atkinson".to_owned());
     ctx.set_fonts(fonts);
 }
 

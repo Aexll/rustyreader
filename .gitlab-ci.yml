@@ -37,7 +37,7 @@ build-windows:
     - cargo build --release --locked --target x86_64-pc-windows-gnu
     - mkdir -p dist/FastRead
     - cp target/x86_64-pc-windows-gnu/release/fastread.exe dist/FastRead/FastRead.exe
-    - cp assets/fonts/OFL.txt dist/FastRead/LICENSE-police.txt
+    - mkdir -p dist/FastRead/licences-polices && cp assets/fonts/OFL-*.txt dist/FastRead/licences-polices/
     - cd dist && zip -r FastRead-windows.zip FastRead
   artifacts:
     name: "FastRead-windows-$CI_COMMIT_SHORT_SHA"
