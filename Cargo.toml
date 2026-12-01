@@ -1,6 +1,6 @@
 [package]
 name = "fastread"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2024"
 
 [dependencies]
@@ -9,11 +9,18 @@ pdf-extract = "0.12"
 rfd = "0.18.0"
 serde = { version = "1.0.229", features = ["derive"] }
 
-# Raccourci global « lire la sélection » (Windows et macOS uniquement)
-[target.'cfg(any(windows, target_os = "macos"))'.dependencies]
+# Raccourci global « lire la sélection »
+[target.'cfg(any(windows, target_os = "macos", target_os = "linux"))'.dependencies]
 global-hotkey = "0.10"
-enigo = { version = "0.6", default-features = false }
 arboard = { version = "3.7", default-features = false }
+raw-window-handle = "0.6"
+
+[target.'cfg(any(windows, target_os = "macos"))'.dependencies]
+enigo = { version = "0.6", default-features = false }
+
+# Linux (X11) : ramener la fenêtre au premier plan
+[target.'cfg(target_os = "linux")'.dependencies]
+x11rb = "0.13"
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = [
@@ -22,4 +29,3 @@ windows-sys = { version = "0.61", features = [
     "Win32_UI_Input_KeyboardAndMouse",
     "Win32_UI_WindowsAndMessaging",
 ] }
-raw-window-handle = "0.6"

@@ -4,6 +4,9 @@
 //! Principe : quand le raccourci est pressé, on attend que l'utilisateur relâche
 //! les touches, on simule Ctrl+C (Cmd+C sur Mac) dans l'application au premier
 //! plan, puis on lit le presse-papiers. Son contenu d'origine est remis en place.
+//!
+//! Sous Linux (X11), le texte sélectionné est directement disponible dans la
+//! sélection « primaire » : pas besoin de simuler Ctrl+C.
 
 use eframe::egui;
 
@@ -56,7 +59,14 @@ pub fn display(spec: &str) -> String {
         out.push("Maj".into());
     }
     if m.cmd {
-        out.push(if cfg!(target_os = "macos") { "Cmd" } else { "Win" }.into());
+        let cmd = if cfg!(target_os = "macos") {
+            "Cmd"
+        } else if cfg!(windows) {
+            "Win"
+        } else {
+            "Super"
+        };
+        out.push(cmd.into());
     }
     let k = if let Some(l) = key.strip_prefix("Key") {
         l.to_owned()
@@ -133,15 +143,17 @@ pub fn from_egui(key: egui::Key, m: egui::Modifiers) -> Result<String, String> {
 pub use imp::GlobalShortcut;
 
 // ---------------------------------------------------------------------------
-// Windows et macOS
+// Windows, macOS et Linux (X11)
 
-#[cfg(any(windows, target_os = "macos"))]
+#[cfg(any(windows, target_os = "macos", target_os = "linux"))]
 mod imp {
     use std::str::FromStr;
     use std::sync::Arc;
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::mpsc::{Receiver, channel};
+    #[cfg(any(windows, target_os = "macos"))]
     use std::thread::sleep;
+    #[cfg(any(windows, target_os = "macos"))]
     use std::time::{Duration, Instant};
 
     use eframe::egui;
@@ -158,8 +170,18 @@ mod imp {
 
     impl GlobalShortcut {
         /// À appeler depuis le fil principal (exigence de macOS).
-        /// `window` : la fenêtre de FastRead (HWND sous Windows), à ramener au premier plan.
+        /// `window` : la fenêtre de FastRead (HWND sous Windows, identifiant X11
+        /// sous Linux), à ramener au premier plan.
         pub fn new(ctx: &egui::Context, window: Option<isize>) -> Result<Self, String> {
+            // sous Wayland, X11 ne voit pas les touches tapées dans les autres applications
+            #[cfg(target_os = "linux")]
+            if std::env::var_os("WAYLAND_DISPLAY").is_some()
+                || std::env::var("XDG_SESSION_TYPE").is_ok_and(|t| t == "wayland")
+            {
+                return Err("Le raccourci global n'est pas disponible sous Wayland : \
+                            ouvrez une session X11 (« Ubuntu sur Xorg »…)."
+                    .to_owned());
+            }
             let manager = GlobalHotKeyManager::new()
                 .map_err(|e| format!("Raccourci global indisponible : {e}"))?;
             let (tx, rx) = channel();
@@ -222,8 +244,26 @@ mod imp {
         Some(HotKey::new(Some(mods), code))
     }
 
+    /// Sous Linux : la sélection primaire, à défaut le presse-papiers.
+    #[cfg(target_os = "linux")]
+    fn capture() -> Captured {
+        use arboard::{GetExtLinux, LinuxClipboardKind};
+        let Ok(mut clipboard) = arboard::Clipboard::new() else {
+            return Captured::Nothing;
+        };
+        let non_empty = |t: Result<String, arboard::Error>| t.ok().filter(|t| !t.trim().is_empty());
+        if let Some(s) = non_empty(clipboard.get().clipboard(LinuxClipboardKind::Primary).text()) {
+            return Captured::Selection(s);
+        }
+        match non_empty(clipboard.get_text()) {
+            Some(c) => Captured::Clipboard(c),
+            None => Captured::Nothing,
+        }
+    }
+
     /// Copie la sélection de l'application au premier plan et la renvoie ;
     /// à défaut, renvoie le contenu du presse-papiers.
+    #[cfg(any(windows, target_os = "macos"))]
     fn capture() -> Captured {
         wait_keys_released();
         let Ok(mut clipboard) = arboard::Clipboard::new() else {
@@ -312,7 +352,49 @@ mod imp {
         ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
     }
 
+    /// Ramène FastRead au premier plan sous X11.
+    ///
+    /// winit demande l'activation en tant qu'« application », ce que le
+    /// gestionnaire de fenêtres (GNOME notamment) refuse souvent : on l'envoie
+    /// ici en tant que « pager », comme le ferait la barre des tâches.
+    #[cfg(target_os = "linux")]
+    fn bring_to_front(ctx: &egui::Context, window: Option<isize>) {
+        use x11rb::connection::Connection;
+        use x11rb::protocol::xproto::{ClientMessageEvent, ConnectionExt, EventMask, MapState};
+        let raised = window.is_some_and(|w| {
+            let w = w as u32;
+            let Ok((conn, screen)) = x11rb::connect(None) else { return false };
+            let root = conn.setup().roots[screen].root;
+            let Some(atom) = conn
+                .intern_atom(false, b"_NET_ACTIVE_WINDOW")
+                .ok()
+                .and_then(|c| c.reply().ok())
+                .map(|r| r.atom)
+            else {
+                return false;
+            };
+            // fenêtre réduite : on la réaffiche
+            if conn
+                .get_window_attributes(w)
+                .ok()
+                .and_then(|c| c.reply().ok())
+                .is_some_and(|a| a.map_state != MapState::VIEWABLE)
+            {
+                let _ = conn.map_window(w);
+            }
+            // source 2 = pager ; horodatage 0 = « maintenant »
+            let event = ClientMessageEvent::new(32, w, atom, [2u32, 0, 0, 0, 0]);
+            let mask = EventMask::SUBSTRUCTURE_REDIRECT | EventMask::SUBSTRUCTURE_NOTIFY;
+            conn.send_event(false, root, mask, event).is_ok() && conn.flush().is_ok()
+        });
+        if !raised {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+            ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+        }
+    }
+
     /// Simule Ctrl+C (Cmd+C sur Mac).
+    #[cfg(any(windows, target_os = "macos"))]
     fn send_copy() {
         use enigo::{Direction, Enigo, Key, Keyboard, Settings};
         let Ok(mut enigo) = Enigo::new(&Settings::default()) else { return };
@@ -366,7 +448,7 @@ mod imp {
 // ---------------------------------------------------------------------------
 // Autres systèmes : pas de raccourci global
 
-#[cfg(not(any(windows, target_os = "macos")))]
+#[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
 mod imp {
     use super::Captured;
     use eframe::egui;
@@ -375,7 +457,7 @@ mod imp {
 
     impl GlobalShortcut {
         pub fn new(_ctx: &egui::Context, _window: Option<isize>) -> Result<Self, String> {
-            Err("Le raccourci global n'est disponible que sur Windows et macOS.".to_owned())
+            Err("Le raccourci global n'est pas disponible sur ce système.".to_owned())
         }
         pub fn set(&mut self, _spec: &str) -> Result<(), String> {
             Ok(())

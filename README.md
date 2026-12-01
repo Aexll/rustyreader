@@ -42,23 +42,26 @@ presse-papiers.
   bouton puis taper la nouvelle combinaison (Échap pour annuler).
 - Pour lire la sélection, FastRead simule un Ctrl+C (Cmd+C sur Mac), puis
   remet le presse-papiers dans son état d'origine (texte seulement).
+- **Linux** : session X11 uniquement (pas Wayland). FastRead lit directement
+  la sélection « primaire » : pas de Ctrl+C simulé, le presse-papiers n'est
+  pas touché.
 - **macOS** : au premier usage, autoriser FastRead dans *Réglages Système ›
   Confidentialité et sécurité › Accessibilité*. Ctrl+Espace y sert parfois à
   changer de langue de clavier : choisir alors une autre combinaison.
 
 ## Téléchargement
 
-Les versions prêtes à l'emploi (Windows et macOS) sont dans les
+Les versions prêtes à l'emploi (Windows, macOS et Linux) sont dans les
 [Releases GitHub](https://github.com/Aexll/rustyreader/releases).
 
 Publier une nouvelle version : mettre à jour `version` dans `Cargo.toml`, puis
 
 ```sh
-git tag v0.2.0
-git push github v0.2.0
+git tag v0.3.0
+git push origin v0.3.0
 ```
 
-GitHub Actions (`.github/workflows/release.yml`) compile Windows et macOS et crée la release.
+GitHub Actions (`.github/workflows/release.yml`) compile Windows, macOS et Linux et crée la release.
 
 ## Builds
 

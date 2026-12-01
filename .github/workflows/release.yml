@@ -1,4 +1,4 @@
-# Build Windows + macOS à chaque push, et publication d'une release GitHub
+# Build Windows + macOS + Linux à chaque push, et publication d'une release GitHub
 # quand on pousse un tag de version (ex. : git tag v0.1.0 && git push github v0.1.0).
 
 name: Build & Release
@@ -63,8 +63,27 @@ jobs:
             dist/FastRead-macos.dmg
             dist/FastRead-macos.zip
 
+  linux:
+    needs: test
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build --release --locked
+      - name: Archive
+        run: |
+          mkdir -p dist/FastRead/licences-polices
+          cp target/release/fastread dist/FastRead/fastread
+          cp assets/fonts/OFL-*.txt dist/FastRead/licences-polices/
+          tar -C dist -czf dist/FastRead-linux-x86_64.tar.gz FastRead
+      - uses: actions/upload-artifact@v4
+        with:
+          name: FastRead-linux
+          path: dist/FastRead-linux-x86_64.tar.gz
+
   release:
-    needs: [windows, macos]
+    needs: [windows, macos, linux]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     steps:
@@ -80,6 +99,7 @@ jobs:
             ## Téléchargements
             - **Windows** : `FastRead-windows.zip`, décompresser puis lancer `FastRead.exe`.
             - **macOS** (Apple Silicon et Intel) : `FastRead-macos.dmg`, glisser FastRead dans Applications.
+            - **Linux** (x86_64) : `FastRead-linux-x86_64.tar.gz`, décompresser puis lancer `./fastread`.
 
             L'app Mac n'est pas signée par un certificat Apple : au premier lancement,
             *Réglages Système › Confidentialité et sécurité › Ouvrir quand même*

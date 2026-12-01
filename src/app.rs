@@ -252,7 +252,16 @@ impl FastReadApp {
                 _ => None,
             })
         };
-        #[cfg(not(windows))]
+        #[cfg(target_os = "linux")]
+        let window = {
+            use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+            cc.window_handle().ok().and_then(|h| match h.as_raw() {
+                RawWindowHandle::Xlib(w) => Some(w.window as isize),
+                RawWindowHandle::Xcb(w) => Some(w.window.get() as isize),
+                _ => None,
+            })
+        };
+        #[cfg(not(any(windows, target_os = "linux")))]
         let window = None;
         match GlobalShortcut::new(&cc.egui_ctx, window) {
             Ok(mut s) => {
